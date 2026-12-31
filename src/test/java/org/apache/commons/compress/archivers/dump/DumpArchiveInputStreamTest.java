@@ -22,15 +22,21 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.compress.AbstractTestCase;
 import org.apache.commons.compress.archivers.ArchiveEntry;
 import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.compress.utils.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 
 public class DumpArchiveInputStreamTest extends AbstractTestCase {
 
@@ -86,6 +92,42 @@ public class DumpArchiveInputStreamTest extends AbstractTestCase {
             final ArchiveException ex = assertThrows(ArchiveException.class, () -> new DumpArchiveInputStream(is).close(),
                     "expected an exception");
             assertInstanceOf(UnrecognizedFormatException.class, ex.getCause());
+        }
+    }
+
+    @Test
+    public void testDirectoryNullBytes() throws Exception {
+        try (InputStream is = Files.newInputStream(getFile("org/apache/commons/compress/dump/directory_null_bytes-fail.dump").toPath());
+             DumpArchiveInputStream archive = new DumpArchiveInputStream(is)) {
+            assertThrows(InvalidFormatException.class, archive::getNextEntry);
+        }
+    }
+
+    @Test
+    public void testInvalidCompressType() throws Exception {
+        try (InputStream is = Files.newInputStream(getFile("org/apache/commons/compress/dump/invalid_compression_type-fail.dump").toPath())) {
+            final ArchiveException ex = assertThrows(ArchiveException.class, () -> new DumpArchiveInputStream(is).close());
+            assertInstanceOf(UnsupportedCompressionAlgorithmException.class, ex.getCause());
+        }
+    }
+
+    @Test
+    @Timeout(value = 15, unit = TimeUnit.SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
+    public void testLoopingInodes() throws Exception {
+        try (InputStream is = Files.newInputStream(getFile("org/apache/commons/compress/dump/looping_inodes-fail.dump").toPath());
+             DumpArchiveInputStream archive = new DumpArchiveInputStream(is)) {
+            archive.getNextEntry();
+            assertThrows(DumpArchiveException.class, archive::getNextEntry);
+        }
+    }
+
+    @Test
+    public void testRecLenZeroLongExecution() throws Exception {
+        try (InputStream is = Files.newInputStream(getFile("org/apache/commons/compress/dump/reclen_zero-fail.dump").toPath());
+             DumpArchiveInputStream archive = new DumpArchiveInputStream(is)) {
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+                assertThrows(DumpArchiveException.class, archive::getNextEntry);
+            });
         }
     }
 
