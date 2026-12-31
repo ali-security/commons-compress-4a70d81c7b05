@@ -19,11 +19,13 @@ package org.apache.commons.compress.harmony.unpack200.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -31,21 +33,37 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Enumeration;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.zip.ZipEntry;
 
+import org.apache.commons.compress.harmony.pack200.Pack200Exception;
 import org.apache.commons.compress.harmony.unpack200.Archive;
+import org.apache.commons.compress.harmony.unpack200.Segment;
+import org.apache.commons.compress.utils.BoundedInputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for org.apache.commons.compress.harmony.unpack200.Archive, which is the main class for
  * unpack200.
  */
 public class ArchiveTest {
+
+    private static void assertParsingFails(final String testFileName, final Executable executable) {
+        // Should only throw an IOException or a Pack200Exception and not an OutOfMemoryError
+        final Exception e = assertThrows(Exception.class, executable, testFileName);
+        assertTrue(e instanceof IOException || e instanceof Pack200Exception, testFileName + ": " + e);
+    }
 
     InputStream in;
     JarOutputStream out;
@@ -67,7 +85,9 @@ public class ArchiveTest {
         } catch (final IOException e) {
             e.printStackTrace();
         }
-        file.delete();
+        if (file != null) {
+            file.delete();
+        }
     }
 
     @Test
@@ -193,6 +213,53 @@ public class ArchiveTest {
         // log file should be empty
         try (FileReader reader = new FileReader(logFile)) {
             assertFalse(reader.ready());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+    // @formatter:off
+            "bandint_oom.pack",
+            "cpfloat_oom.pack",
+            "cputf8_oom.pack",
+            "favoured_oom.pack",
+            "filebits_oom.pack",
+            "flags_oom.pack",
+            "references_oom.pack",
+            "segment_header_oom.pack",
+            "signatures_oom.pack"
+            // @formatter:on
+    })
+    // Tests of various files that can cause out of memory errors
+    public void testParsingOOMBounded(final String testFileName) throws Exception {
+        final URL url = Segment.class.getResource("/org/apache/commons/compress/pack/" + testFileName);
+        final Path path = Paths.get(url.toURI());
+        try (InputStream fileIn = Files.newInputStream(path);
+                InputStream in = new BoundedInputStream(new BufferedInputStream(fileIn), Files.size(path));
+                JarOutputStream out = new JarOutputStream(new ByteArrayOutputStream())) {
+            assertParsingFails(testFileName, () -> new Archive(in, out).unpack());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+    // @formatter:off
+            "bandint_oom.pack",
+            "cpfloat_oom.pack",
+            "cputf8_oom.pack",
+            "favoured_oom.pack",
+            "filebits_oom.pack",
+            "flags_oom.pack",
+            "references_oom.pack",
+            "segment_header_oom.pack",
+            "signatures_oom.pack"
+            // @formatter:on
+    })
+    // Tests of various files that can cause out of memory errors
+    public void testParsingOOMUnbounded(final String testFileName) throws Exception {
+        try (InputStream in = Segment.class.getResourceAsStream("/org/apache/commons/compress/pack/" + testFileName);
+                JarOutputStream out = new JarOutputStream(new ByteArrayOutputStream())) {
+            assertParsingFails(testFileName, () -> new Archive(in, out).unpack());
         }
     }
 

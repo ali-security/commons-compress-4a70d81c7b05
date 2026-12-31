@@ -20,9 +20,12 @@ package org.apache.commons.compress.compressors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -42,6 +45,8 @@ import org.apache.commons.compress.compressors.pack200.Pack200CompressorOutputSt
 import org.apache.commons.compress.compressors.pack200.Pack200Strategy;
 import org.apache.commons.compress.utils.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public final class Pack200TestCase extends AbstractTestCase {
 
@@ -214,6 +219,35 @@ public final class Pack200TestCase extends AbstractTestCase {
              OutputStream os = new Pack200CompressorOutputStream(out, m)) {
             os.write(1);
             os.write(new byte[] {2, 3});
+        }
+    }
+
+    /**
+     * Corrupt pack200 input declaring huge counts must fail with an IOException instead of allocating memory for those
+     * counts (CVE-2024-26308).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+    // @formatter:off
+            "bandint_oom.pack",
+            "cpfloat_oom.pack",
+            "cputf8_oom.pack",
+            "favoured_oom.pack",
+            "filebits_oom.pack",
+            "flags_oom.pack",
+            "references_oom.pack",
+            "segment_header_oom.pack",
+            "signatures_oom.pack"
+            // @formatter:on
+    })
+    public void testParsingOOM(final String testFileName) throws Exception {
+        final File input = getFile("org/apache/commons/compress/pack/" + testFileName);
+        assertThrows(IOException.class, () -> new Pack200CompressorInputStream(input).close(), testFileName);
+        try (InputStream is = Files.newInputStream(input.toPath())) {
+            assertThrows(IOException.class, () -> new Pack200CompressorInputStream(is).close(), testFileName);
+        }
+        try (InputStream is = new FileInputStream(input)) {
+            assertThrows(IOException.class, () -> new Pack200CompressorInputStream(is).close(), testFileName);
         }
     }
 
