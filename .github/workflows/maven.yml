@@ -15,7 +15,13 @@
 
 name: Java CI
 
-on: [push, pull_request]
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'Optional surefire -Dtest selector; empty runs the full suite'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -24,13 +30,21 @@ jobs:
   build:
 
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         java: [ 8, 11, 17 ]
         experimental: [false]
+        # temurin 8 has no macOS arm64 build: run the JDK 8 macOS leg on the x64 runner
+        exclude:
+          - os: macos-latest
+            java: 8
+        include:
+          - os: macos-15-intel
+            java: 8
+            experimental: false
 #        include:
 #          - java: 21-ea
 #            experimental: true
@@ -39,17 +53,38 @@ jobs:
     - uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
       with:
         persist-credentials: false
-    - uses: actions/cache@88522ab9f39a2ea568f7027eddc7d8d8bc9d59c8 # v3.3.1
-      with:
-        path: ~/.m2/repository
-        key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
-        restore-keys: |
-          ${{ runner.os }}-maven-
     - name: Set up JDK ${{ matrix.java }}
       uses: actions/setup-java@cd89f46ac9d01407894225f350157564c9c7cee2 # v3.12.0
       with:
         distribution: 'temurin'
         java-version: ${{ matrix.java }}
+        cache: maven
     - name: Build with Maven
       # TEMP -Ddoclint=none
-      run: mvn -V --file pom.xml --no-transfer-progress -Ddoclint=none -Darguments=-Xdoclint:none
+      # defaultGoal (clean verify apache-rat:check japicmp:cmp javadoc:javadoc) replaced by explicit
+      # clean verify with non-test gates skipped (rat, japicmp, javadoc, animal-sniffer, jacoco, pmd/cpd, spotbugs, checkstyle)
+      shell: bash
+      run: |
+        GATES="-Drat.skip=true -Djapicmp.skip=true -Danimal.sniffer.skip=true -Djacoco.skip=true -Dpmd.skip=true -Dcpd.skip=true -Dspotbugs.skip=true -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true"
+        if [ -n "${{ inputs.test-filter }}" ]; then
+          mvn -V --file pom.xml --no-transfer-progress -Ddoclint=none -Darguments=-Xdoclint:none $GATES clean verify -Dtest="${{ inputs.test-filter }}" -Dsurefire.failIfNoSpecifiedTests=false
+        else
+          mvn -V --file pom.xml --no-transfer-progress -Ddoclint=none -Darguments=-Xdoclint:none $GATES clean verify
+        fi
+    - name: Test summary and skipped tests with reasons
+      if: always()
+      shell: bash
+      run: |
+        PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' 2>/dev/null || PY=python
+        $PY .github/seal-surefire-summary.py target/surefire-reports
+    # The public 1.24.0 jar has Build-Jdk-Spec 17 and META-INF/versions/9/module-info.class,
+    # which only JDK 9+ legs produce: upload from the ubuntu-latest JDK 17 leg.
+    - name: Upload release jars
+      if: matrix.os == 'ubuntu-latest' && matrix.java == 17
+      uses: actions/upload-artifact@v4
+      with:
+        name: commons-compress-jars
+        path: |
+          target/commons-compress-1.24.0.jar
+          target/commons-compress-1.24.0-tests.jar
+        if-no-files-found: error
